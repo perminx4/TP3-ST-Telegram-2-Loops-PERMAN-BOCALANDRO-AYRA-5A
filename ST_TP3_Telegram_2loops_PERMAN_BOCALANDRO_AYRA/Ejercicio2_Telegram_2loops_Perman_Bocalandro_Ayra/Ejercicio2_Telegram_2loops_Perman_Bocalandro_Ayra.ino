@@ -11,7 +11,7 @@
 
 #define WIFI_SSID "MECA-IoT-V2"
 #define WIFI_PASSWORD "IoT$2026"
-#define BOT_TOKEN "8733534175:AAE0U8AuwRrccBsw2VmXTgD9ejU1rh3Ia0A"
+#define BOT_TOKEN "8733534175:AAE0U8AuwRrccBsw2VmXTgD9ejU1rh3IaOA"
 #define CHAT_ID "8686853597"
 
 #define SDA_PIN 21
@@ -44,7 +44,8 @@ TaskHandle_t TaskMEFHandle;
 typedef enum {
   P1_TEMPERATURA,
   P2_SET_UMBRAL,
-  CODIGO_ENTRADA
+  CODIGO_ENTRADA,
+  P1_ESPERA
 } Estado_t;
 
 Estado_t estadoActual = P1_TEMPERATURA;
@@ -100,8 +101,7 @@ void TaskTelegram(void* parameter) {
             String respuesta = "🌡 Temperatura actual: " + String(tempActual, 1) + " °C\n";
             respuesta += "⚠ Umbral: " + String(umbral, 1) + " °C";
             bot.sendMessage(chat, respuesta, "");
-          }
-          else if (texto == "/start" || texto == "/ayuda") {
+          } else if (texto == "/start" || texto == "/ayuda") {
             String help = " Comandos disponibles:\n";
             help += "/temperatura - Ver temperatura actual y umbral\n";
             bot.sendMessage(chat, help, "");
@@ -232,6 +232,29 @@ void actualizarDisplay(float temp, float umbrVal, Estado_t estado) {
     display.setCursor(0, 50);
     display.println("SW1:+1  SW2:-1");
 
+  } else if (estado == P1_ESPERA) {
+    // Estado de espera: muestra la pantalla 1 normal mientras espera que suelten los botones
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.println("=== PANTALLA 1 ===");
+
+    display.setTextSize(2);
+    display.setCursor(0, 16);
+    display.print("T:");
+    display.print(temp, 1);
+    display.println("C");
+
+    display.setTextSize(1);
+    display.setCursor(0, 48);
+    display.print("VU: ");
+    display.print(umbrVal, 1);
+    display.print(" C");
+
+    if (temp > umbrVal) {
+      display.setCursor(70, 48);
+      display.print("** ALERTA **");
+    }
+
   } else if (estado == CODIGO_ENTRADA) {
     display.setTextSize(1);
     display.setCursor(0, 0);
@@ -338,19 +361,33 @@ void TaskMEF(void* parameter) {
         break;
 
       case P2_SET_UMBRAL:
-        if (sw1_presionado) {
-          umbral += 1.0;
-          Serial.print("Umbral aumentado a: ");
-          Serial.println(umbral);
-        }
+        {
+          bool sw1_soltado = (sw1 == HIGH && sw1_prev == LOW);
+          bool sw2_soltado = (sw2 == HIGH && sw2_prev == LOW);
 
-        if (sw2_presionado) {
-          umbral -= 1.0;
-          Serial.print("Umbral disminuido a: ");
-          Serial.println(umbral);
-        }
+          if (sw1_soltado && sw2 == HIGH) {
+            umbral += 1.0;
+            Serial.print("Umbral aumentado a: ");
+            Serial.println(umbral);
+          }
 
-        if (sw1 == LOW && sw2 == LOW) {
+          if (sw2_soltado && sw1 == HIGH) {
+            umbral -= 1.0;
+            Serial.print("Umbral disminuido a: ");
+            Serial.println(umbral);
+          }
+
+          if (sw1 == LOW && sw2 == LOW) {
+            estadoActual = P1_ESPERA;
+            Serial.println("Esperando que suelten los botones...");
+          }
+        }
+        break;
+
+      case P1_ESPERA:
+        // Espera a que los dos botones estén sueltos antes de volver a P1
+        // Esto evita que al soltar los botones se detecte un flanco y se entre al código de nuevo
+        if (sw1 == HIGH && sw2 == HIGH) {
           estadoActual = P1_TEMPERATURA;
           Serial.println("Volviendo a Pantalla 1.");
         }
@@ -408,8 +445,7 @@ void setup() {
     NULL,
     1,
     &TaskTelegramHandle,
-    0
-  );
+    0);
 
   xTaskCreatePinnedToCore(
     TaskMEF,
@@ -418,8 +454,7 @@ void setup() {
     NULL,
     2,
     &TaskMEFHandle,
-    1
-  );
+    1);
 
   Serial.println("Sistema iniciado correctamente.");
 }
